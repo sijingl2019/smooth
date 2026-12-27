@@ -1,6 +1,6 @@
 //! Everything the interface can show, and everything it can ask for.
 use smooth_compose::Bitmap;
-use smooth_core::agents::{Agent, Phase};
+use smooth_core::agents::{Agent, Host, Known, Phase};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, AppsOn, Config, Island};
 use smooth_core::date::{minutes, Date};
@@ -191,8 +191,8 @@ pub enum Act {
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
-    /// Show a thread of T3 Code.
-    Agent(String),
+    /// Show a thread in its program.
+    Agent(Host, String),
     NoteDismiss(u32),
     NotesClear,
     CopyCode,
@@ -278,8 +278,8 @@ pub struct Toast {
 pub enum To {
     /// Whoever sent it.
     Sender,
-    /// A thread of T3 Code.
-    Thread(String),
+    /// What an agent works on.
+    Thread(Host, String),
     Update,
 }
 
@@ -391,8 +391,8 @@ pub struct State {
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
     pub toast: Option<Toast>,
-    /// The threads of T3 Code, once they are known.
-    pub agents: Option<Vec<Agent>>,
+    /// The threads of T3 Code and T4 Code, once they are known.
+    pub agents: Known,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
@@ -453,7 +453,7 @@ impl State {
             names: Default::default(),
             active: 0,
             attention: Default::default(),
-            agents: None,
+            agents: Known::new(),
             tasks: vec![],
             order: vec![],
             taskbar_pins: vec![],
@@ -618,13 +618,16 @@ impl State {
             Pill::Idle
         }
     }
-    /// T3 Code, if it is installed.
-    pub fn t3(&self) -> Option<&os::apps::App> {
-        self.apps.iter().find(|a| a.name.starts_with("T3 Code"))
+    /// A program with agents, if it is installed.
+    pub fn host(&self, h: Host) -> Option<&os::apps::App> {
+        self.apps.iter().find(|a| a.name.starts_with(h.name()))
+    }
+    pub fn is_host(&self, id: &str) -> bool {
+        Host::ALL.into_iter().any(|h| self.host(h).is_some_and(|a| a.id == id))
     }
     /// The agents that wait for the user, or else those at work, if that is of interest.
     pub fn busy_agents(&self) -> Vec<&Agent> {
-        let all = || self.agents.iter().flatten();
+        let all = || self.agents.values().flatten();
         let waiting: Vec<_> = all().filter(|a| a.phase.waits()).collect();
         if waiting.is_empty() && self.cfg.alerts.agents == Agents::All {
             all().filter(|a| a.phase == Phase::Working).collect()
@@ -634,7 +637,8 @@ impl State {
     }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {
-        t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
+        let asks = |h: Host, v: &[Agent]| v.iter().any(|a| a.phase.waits()) && self.host(h).is_some_and(|a| a.id == t.id);
+        t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.agents.iter().any(|(h, v)| asks(*h, v))
     }
     /// The first event starting within the hour, own ones included.
     fn next_event(&self) -> Option<(i64, &str)> {
@@ -686,6 +690,17 @@ mod tests {
         // With a single bar nothing may go missing.
         st.cfg.bar.all_screens = false;
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
+    }
+    #[test]
+    fn only_the_program_of_a_waiting_agent_wants_you() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let app = |id: &str, name: &str| os::apps::App { id: id.into(), name: name.into(), ..Default::default() };
+        st.apps = vec![app("three", "T3 Code (Beta)"), app("four", "T4 Code")];
+        assert_eq!(Host::ALL.map(|h| st.host(h).map(|a| a.id.as_str())), [Some("three"), Some("four")]);
+        let waits = Agent { host: Host::T4, id: "a".into(), title: "a".into(), project: String::new(), run: String::new(), phase: Phase::Question };
+        st.agents = [(Host::T3, vec![]), (Host::T4, vec![waits])].into();
+        let alert = |id: &str| st.alert(&Task { id: id.into(), windows: vec![1], pinned: false });
+        assert_eq!((alert("three"), alert("four")), (false, true));
     }
     #[test]
     fn a_holiday_lasts_all_day() {

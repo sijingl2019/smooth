@@ -223,7 +223,7 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
     })
 }
 
-/// One of the files in which T3 Code keeps what it knows about a provider.
+/// One of the files in which T3 Code and T4 Code keep what they know about a provider.
 pub fn t3(json: &str) -> Option<Plan> {
     let v: Value = serde_json::from_str(json).ok()?;
     let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default();

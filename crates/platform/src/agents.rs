@@ -1,20 +1,30 @@
-//! The threads of T3 Code, from the database it keeps on this computer. Nothing is written there.
+//! The threads of T3 Code and T4 Code, from the database each keeps on this computer. Nothing is written there.
 use crate::sqlite::Db;
-use smooth_core::agents::Row;
+use smooth_core::agents::{Host, Row};
 use std::ffi::CStr;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// The folder of T3 Code.
-pub fn root() -> Option<PathBuf> {
-    std::env::var_os("T3CODE_HOME").map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".t3")))
+/// The folder of a program.
+pub fn root(host: Host) -> Option<PathBuf> {
+    let dir = |v: &str| std::env::var_os(v).map(PathBuf::from);
+    place(host, dir("T3CODE_HOME"), dir("USERPROFILE"))
+}
+/// `set`: the folder somebody chose. Both programs go by the same name for it, so it counts as that of T3 Code
+/// unless it is the usual one of T4 Code.
+fn place(host: Host, set: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+    let usual = |h: Host| home.as_ref().map(|d| d.join(h.folder()));
+    match host {
+        Host::T3 => set.or_else(|| usual(host)).filter(|d| usual(Host::T4).as_ref() != Some(d)),
+        Host::T4 => usual(host),
+    }
 }
 fn database(root: &Path) -> PathBuf {
     root.join(r"userdata\statev2.sqlite")
 }
 
-/// Changes whenever something was written, and costs next to nothing to ask for. `None` when T3 Code has
+/// Changes whenever something was written, and costs next to nothing to ask for. `None` when the program has
 /// not been used on this computer.
 pub fn stamp(root: &Path) -> Option<(u64, SystemTime)> {
     let db = database(root);
@@ -53,9 +63,30 @@ pub fn read(root: &Path) -> Option<Vec<Row>> {
     rows.into_iter().map(row).collect()
 }
 
-/// The address that shows a thread in T3 Code.
-pub fn link(root: &Path, thread: &str) -> Option<String> {
+/// The address that shows a thread in its program.
+pub fn link(host: Host, root: &Path, thread: &str) -> Option<String> {
     let env = std::fs::read_to_string(root.join(r"userdata\environment-id")).ok()?;
     let e = smooth_core::search::encode;
-    Some(format!("t3code://threads/{}/{}", e(env.trim()), e(thread)))
+    Some(format!("{}://threads/{}/{}", host.scheme(), e(env.trim()), e(thread)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn each_program_has_its_folder() {
+        let at = |h, set: Option<&str>| place(h, set.map(PathBuf::from), Some(r"C:\u".into()));
+        assert_eq!((at(Host::T3, None), at(Host::T4, None)), (Some(r"C:\u\.t3".into()), Some(r"C:\u\.t4".into())));
+        assert_eq!((at(Host::T3, Some(r"D:\x")), at(Host::T4, Some(r"D:\x"))), (Some(r"D:\x".into()), Some(r"C:\u\.t4".into())));
+        assert_eq!(at(Host::T3, Some(r"C:\u\.t4")), None, "nothing is read twice");
+    }
+    #[test]
+    fn a_link_opens_the_program_of_the_thread() {
+        let root = std::env::temp_dir().join(format!("smooth-agents-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("userdata")).unwrap();
+        std::fs::write(root.join(r"userdata\environment-id"), "env\n").unwrap();
+        let links = Host::ALL.map(|h| link(h, &root, "a b"));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(links, [Some("t3code://threads/env/a%20b".into()), Some("t4code://threads/env/a%20b".into())]);
+    }
 }

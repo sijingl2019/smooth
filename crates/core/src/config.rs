@@ -1,4 +1,5 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
+use crate::agents::Host;
 use crate::color::Color;
 use crate::feeds::Town;
 use serde::{Deserialize, Serialize};
@@ -38,7 +39,7 @@ choice!(
     Detail { Rings, Numbers, Names }
 );
 choice!(
-    /// Which news of the agents in T3 Code the pill tells: none, only when one cannot go on alone, or also when one is done.
+    /// Which news of the agents in T3 Code and T4 Code the pill tells: none, only when one cannot go on alone, or also when one is done.
     Agents { Off, Needed, All }
 );
 choice!(
@@ -289,6 +290,8 @@ pub struct Feeds {
 pub struct Ai {
     /// Read what T3 Code knows.
     pub t3: bool,
+    /// Read what T4 Code knows.
+    pub t4: bool,
     /// Read what the Claude app and Claude Code tell.
     pub claude: bool,
     pub codex: bool,
@@ -392,10 +395,16 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { t3: true, t4: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
+    pub fn reads(&self, h: Host) -> bool {
+        match h {
+            Host::T3 => self.t3,
+            Host::T4 => self.t4,
+        }
+    }
     /// What to show for a limit of which this share, 0–1, is used.
     pub fn shown(&self, used: f32) -> f32 {
         match self.count {
@@ -497,6 +506,9 @@ mod tests {
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
+        // Settings from before T4 Code was known.
+        let ai = Config::parse("[ai]\nt3 = false").ai;
+        assert_eq!(Host::ALL.map(|h| ai.reads(h)), [false, true]);
         c.bar.floating_panels = true;
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);

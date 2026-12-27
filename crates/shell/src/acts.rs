@@ -202,12 +202,12 @@ impl App {
                 }
                 self.todos_changed();
             }
-            Act::Agent(id) => {
-                if self.st.toast.as_ref().is_some_and(|t| t.to == To::Thread(id.clone())) {
+            Act::Agent(host, id) => {
+                if self.st.toast.as_ref().is_some_and(|t| t.to == To::Thread(host, id.clone())) {
                     self.st.toast = None;
                     self.dirty |= topic::NOTES;
                 }
-                if let Some(link) = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::link(&r, &id)) {
+                if let Some(link) = smooth_platform::agents::root(host).and_then(|r| smooth_platform::agents::link(host, &r, &id)) {
                     self.act(Act::Url(link), at);
                 }
             }

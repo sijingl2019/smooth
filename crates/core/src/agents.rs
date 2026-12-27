@@ -1,6 +1,37 @@
-//! What the agents of T3 Code are doing, worked out from its own records.
+//! What the agents of T3 Code and T4 Code are doing, worked out from their own records.
 use crate::config::Agents;
 use serde_json::Value;
+use std::collections::BTreeMap;
+
+/// A program agents work in. T4 Code grew out of T3 Code and keeps its records the same way, elsewhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Host {
+    T3,
+    T4,
+}
+impl Host {
+    pub const ALL: [Host; 2] = [Host::T3, Host::T4];
+    pub fn name(self) -> &'static str {
+        match self {
+            Host::T3 => "T3 Code",
+            Host::T4 => "T4 Code",
+        }
+    }
+    /// Its folder among those of the user.
+    pub fn folder(self) -> &'static str {
+        match self {
+            Host::T3 => ".t3",
+            Host::T4 => ".t4",
+        }
+    }
+    /// What its links begin with.
+    pub fn scheme(self) -> &'static str {
+        match self {
+            Host::T3 => "t3code",
+            Host::T4 => "t4code",
+        }
+    }
+}
 
 /// One thread the way T3 Code keeps it. What does not apply is empty.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -49,6 +80,7 @@ impl Phase {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Agent {
+    pub host: Host,
     pub id: String,
     pub title: String,
     pub project: String,
@@ -81,9 +113,9 @@ fn phase(r: &Row) -> Phase {
 }
 
 /// The threads the user has started. When a helper of one of them waits, the thread does.
-pub fn agents(rows: &[Row]) -> Vec<Agent> {
+pub fn agents(host: Host, rows: &[Row]) -> Vec<Agent> {
     let mut out: Vec<Agent> =
-        rows.iter().filter(|r| r.parent.is_empty()).map(|r| Agent { id: r.id.clone(), title: r.title.trim().into(), project: r.project.clone(), run: r.run.clone(), phase: phase(r) }).collect();
+        rows.iter().filter(|r| r.parent.is_empty()).map(|r| Agent { host, id: r.id.clone(), title: r.title.trim().into(), project: r.project.clone(), run: r.run.clone(), phase: phase(r) }).collect();
     for r in rows.iter().filter(|r| !r.parent.is_empty()) {
         let asks = phase(r);
         if !asks.waits() {
@@ -119,6 +151,14 @@ pub fn news<'a>(was: &[Agent], now: &'a [Agent]) -> Vec<&'a Agent> {
         .collect()
 }
 
+/// The threads of each program that could be read.
+pub type Known = BTreeMap<Host, Vec<Agent>>;
+
+/// The news of all programs. One that could not be read the last time has none yet.
+pub fn fresh<'a>(was: &Known, now: &'a Known) -> Vec<&'a Agent> {
+    now.iter().filter_map(|(h, now)| Some(news(was.get(h)?, now))).flatten().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,7 +166,7 @@ mod tests {
         Row { id: id.into(), title: format!("{id} "), run: "1".into(), status: status.into(), ..Default::default() }
     }
     fn one(r: Row) -> Phase {
-        agents(&[r])[0].phase
+        agents(Host::T3, &[r])[0].phase
     }
     #[test]
     fn each_state_has_its_meaning() {
@@ -151,23 +191,36 @@ mod tests {
     #[test]
     fn a_helper_speaks_through_its_thread() {
         let asks = Row { parent: "b".into(), request: "command".into(), ..row("c", "running") };
-        let v = agents(&[row("a", "running"), Row { parent: "a".into(), ..row("b", "running") }, asks.clone()]);
+        let v = agents(Host::T3, &[row("a", "running"), Row { parent: "a".into(), ..row("b", "running") }, asks.clone()]);
         assert_eq!((v.len(), v[0].phase, v[0].title.as_str()), (1, Phase::Approval, "a"));
         // One that goes in circles.
-        assert!(agents(&[Row { parent: "c".into(), ..row("b", "running") }, asks]).is_empty());
+        assert!(agents(Host::T3, &[Row { parent: "c".into(), ..row("b", "running") }, asks]).is_empty());
     }
     #[test]
     fn only_changes_are_news() {
-        let v = |s: &str, run: &str| agents(&[Row { run: run.into(), ..row("a", s) }]);
+        let v = |s: &str, run: &str| agents(Host::T3, &[Row { run: run.into(), ..row("a", s) }]);
         let phases = |was: &[Agent], now: &[Agent]| news(was, now).iter().map(|a| a.phase).collect::<Vec<_>>();
         assert_eq!(phases(&v("running", "1"), &v("completed", "1")), [Phase::Done]);
         assert_eq!(phases(&v("completed", "1"), &v("completed", "2")), [Phase::Done], "it was over before the next look");
         assert_eq!(phases(&v("completed", "1"), &v("completed", "1")), []);
         assert_eq!(phases(&[], &v("completed", "1")), []);
         assert_eq!(phases(&v("running", "1"), &v("interrupted", "1")), []);
-        let asks = agents(&[Row { request: "user_input".into(), ..row("a", "running") }]);
+        let asks = agents(Host::T3, &[Row { request: "user_input".into(), ..row("a", "running") }]);
         assert_eq!(phases(&v("running", "1"), &asks), [Phase::Question]);
         assert_eq!(phases(&asks, &asks), []);
         assert!(!Phase::Done.wanted(Agents::Needed) && Phase::Done.wanted(Agents::All) && !Phase::Question.wanted(Agents::Off));
+    }
+    #[test]
+    fn two_programs_do_not_mix() {
+        let known = |h: Host, status: &str| (h, agents(h, &[row("a", status)]));
+        let hosts = |was: &Known, now: &Known| fresh(was, now).iter().map(|a| a.host).collect::<Vec<_>>();
+        // A folder that was copied over has the same threads in it.
+        let was = Known::from([known(Host::T3, "completed"), known(Host::T4, "running")]);
+        let now = Known::from([known(Host::T3, "completed"), known(Host::T4, "completed")]);
+        assert_eq!(hosts(&was, &now), [Host::T4]);
+        // What waits in a program that could not be read until now is no news.
+        let asks = agents(Host::T4, &[Row { request: "command".into(), ..row("a", "running") }]);
+        let now = Known::from([known(Host::T3, "completed"), (Host::T4, asks)]);
+        assert_eq!(hosts(&Known::from([known(Host::T3, "running")]), &now), [Host::T3]);
     }
 }
