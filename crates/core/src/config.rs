@@ -18,6 +18,10 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(
+    /// Where an island is: in a corner at the top of the screen, or on the bar with the apps.
+    Place { TopLeft, TopRight, Bar }
+);
+choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
     AppsOn { Everywhere, MainAndOwn, Own }
@@ -29,10 +33,6 @@ choice!(
 choice!(
     /// Which limit of an account stands for all of them.
     Number { Fullest, Session, Week }
-);
-choice!(
-    /// What the numbers and rings of the AI limits stand for.
-    Count { Left, Used }
 );
 choice!(
     /// How much of the AI limits the bar shows: only rings, one inside the other, or also words.
@@ -186,6 +186,8 @@ pub struct Look {
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
+    /// Where islands are. For those that are not in here see `place`.
+    pub places: BTreeMap<Island, Place>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -226,6 +228,32 @@ impl Bar {
 impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+    /// The apps are always on the bar.
+    pub fn place(&self, i: Island) -> Place {
+        match i {
+            Island::Apps => Place::Bar,
+            _ => self.places.get(&i).copied().unwrap_or(if i == Island::Pill { Place::TopLeft } else { Place::TopRight }),
+        }
+    }
+    /// The edge an island is at.
+    pub fn edge_of(&self, i: Island) -> Edge {
+        match self.place(i) {
+            Place::Bar => self.edge,
+            _ => Edge::Top,
+        }
+    }
+    /// The islands of one place, from left to right.
+    pub fn at(&self, p: Place) -> impl Iterator<Item = Island> + '_ {
+        self.order.iter().copied().filter(move |i| self.place(*i) == p)
+    }
+    /// Put an island somewhere, or away.
+    pub fn put(&mut self, i: Island, to: Option<Place>) {
+        let Some(p) = to else { return self.order.retain(|x| *x != i) };
+        self.places.insert(i, p);
+        if !self.order.contains(&i) {
+            self.order.push(i);
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -296,13 +324,62 @@ pub struct Ai {
     pub claude: bool,
     pub codex: bool,
     /// Files and https addresses with numbers of one's own.
-    pub sources: Vec<String>,
+    #[serde(deserialize_with = "sources")]
+    pub sources: Vec<Source>,
     pub number: Number,
-    pub count: Count,
+    /// Numbers and rings say what is used instead of what is left.
+    #[serde(alias = "count", deserialize_with = "show_used")]
+    pub show_used: bool,
     pub detail: Detail,
     pub warn: bool,
-    /// By account. For the others see `usage::seats`.
+    /// By provider. For the others see `usage::seats`.
     pub accounts: BTreeMap<String, Seat>,
+}
+
+/// Where somebody writes limits down for us.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Source {
+    /// An https address, or the path of a file.
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+}
+fn yes() -> bool {
+    true
+}
+impl Source {
+    pub fn new(url: &str) -> Source {
+        Source { url: url.into(), label: None, enabled: true }
+    }
+}
+/// Up to version 0.6 this was a list of addresses.
+fn sources<'a, D: serde::Deserializer<'a>>(d: D) -> Result<Vec<Source>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Any {
+        Url(String),
+        Full(Source),
+    }
+    let one = |a| match a {
+        Any::Url(u) => Source::new(&u),
+        Any::Full(s) => s,
+    };
+    Ok(Vec::<Any>::deserialize(d)?.into_iter().map(one).collect())
+}
+/// Up to version 0.6 this was `count`, with the words `left` and `used`.
+fn show_used<'a, D: serde::Deserializer<'a>>(d: D) -> Result<bool, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Any {
+        Now(bool),
+        Before(String),
+    }
+    Ok(match Any::deserialize(d)? {
+        Any::Now(b) => b,
+        Any::Before(s) => s == "used",
+    })
 }
 
 impl Default for General {
@@ -344,6 +421,7 @@ impl Default for Bar {
         Self {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            places: BTreeMap::new(),
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -395,7 +473,7 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, t4: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { t3: true, t4: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, show_used: false, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
@@ -407,9 +485,10 @@ impl Ai {
     }
     /// What to show for a limit of which this share, 0–1, is used.
     pub fn shown(&self, used: f32) -> f32 {
-        match self.count {
-            Count::Left => 1.0 - used,
-            Count::Used => used,
+        if self.show_used {
+            used
+        } else {
+            1.0 - used
         }
     }
 }
@@ -490,6 +569,20 @@ impl Config {
 mod tests {
     use super::*;
     #[test]
+    fn every_island_has_a_place_of_its_own() {
+        let mut c = Config::parse("[bar]\norder = [\"pill\", \"apps\", \"status\"]\n[bar.places]\nstatus = \"top-left\"\napps = \"top-left\"");
+        let at = |c: &Config, p| c.bar.at(p).collect::<Vec<_>>();
+        assert_eq!(at(&c, Place::TopLeft), [Island::Pill, Island::Status]);
+        assert_eq!(at(&c, Place::Bar), [Island::Apps], "the apps stay where they are");
+        c.bar.put(Island::Cpu, Some(Place::TopRight));
+        c.bar.put(Island::Pill, Some(Place::Bar));
+        c.bar.edge = Edge::Bottom;
+        assert_eq!([Island::Cpu, Island::Pill].map(|i| c.bar.edge_of(i)), [Edge::Top, Edge::Bottom]);
+        assert_eq!(Config::parse(&toml::to_string(&c).unwrap()), c);
+        c.bar.put(Island::Cpu, None);
+        assert_eq!(at(&c, Place::TopRight), []);
+    }
+    #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");
         assert!(!c.bar.middle_click_closes);
@@ -506,6 +599,11 @@ mod tests {
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
+        // Settings of version 0.6.
+        let ai = Config::parse("[ai]\ncount = \"used\"\nsources = [\"https://a.b/c\", { url = \"d.json\", enabled = false }]").ai;
+        assert_eq!((ai.show_used, ai.sources.len(), &ai.sources[0]), (true, 2, &Source::new("https://a.b/c")));
+        assert!(!ai.sources[1].enabled && !Config::parse("[ai]\ncount = \"left\"").ai.show_used);
+        c.ai = ai;
         // Settings from before T4 Code was known.
         let ai = Config::parse("[ai]\nt3 = false").ai;
         assert_eq!(Host::ALL.map(|h| ai.reads(h)), [false, true]);

@@ -177,8 +177,11 @@ What a screen shows of the bar is one of four things (`Side` in `shell/overlay.r
 of the screen, or nothing. A pure function decides, from whether the bar is unwanted there (a full-screen window, the setting, a window that
 reaches it), whether the pointer called it back, whether something of it is open, and whether the pill has something to say.
 
-- The islands are one row in the middle of the screen. A pill that comes out alone takes the middle itself, and slides to its place in the row
-  if the rest of the bar follows.
+- The apps are one row in the middle of the edge. The other islands are in the top corners, the pill on the left unless told otherwise, or in the
+  row with the apps; `Bar.places` keeps the choice for each. A pill in that row that comes out alone takes the middle itself, and slides to its
+  place if the rest of the bar follows.
+- The bar and the corners hide each by itself, as something may cover only one of them. Touching the edge of the bar calls both, and the corners
+  wait a second and a half longer for the pointer to cross the screen. Where windows make room for the bar, a second strip keeps the top free.
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out
   from there. It leaves once the pointer is 80 units away.
@@ -210,10 +213,25 @@ The parser accepts any bytes without panicking.
 
 ## Limits and faces
 
-Plan limits are read, never asked for. `core/usage.rs` turns each source into the same accounts: the files T3 Code refreshes in
-`~/.t3/caches` and T4 Code in `~/.t4/caches` (only the limits; the rest of those files is left alone), the sessions Codex writes down, what Claude Code hands to its status
-line, the history the Claude app keeps of its percentages (without when they start over; that is taken from another reading if one knows), and files or addresses in a format of our own. The same account from two sources is one account, with the newer numbers. An
-account T3 Code has not refreshed for a day longer than the others is a leftover and is not shown. Numbers, bars and rings say what is left, unless the settings ask for what is used.
+Plan limits are read, never asked for. `core/usage.rs` turns each source into readings of accounts: the files T3 Code refreshes in
+`~/.t3/caches` and T4 Code in `~/.t4/caches` (only the limits; the rest of those files is left alone), the sessions Codex writes down, what
+Claude Code hands to its status line, the history the Claude app keeps of its percentages (without when they start over; that is taken from
+another reading if one knows), and files or addresses in the format of T4 Code's HTTP quota sources. An account T3 Code has not refreshed for a
+day longer than the others is a leftover and is not shown.
+
+What the readings add up to follows `usageLimits.ts` of T4 Code, so both programs say the same:
+
+- An account is a provider with an address, and a workspace if there are several, or else the fingerprint of its sign-in. The newest reading of
+  it counts. What Codex and Claude write down on this PC names no account; it belongs to the one that has the same name in T3 or T4 Code, and
+  replaces only the limits it mentions.
+- The accounts of a provider are one pool. They count by how much their plans allow where that is known for all of them (Codex Plus 1, Pro 5
+  or 20; Claude Pro 1, Max 5, Ultra 20, for the session only), and equally otherwise.
+- With nothing left for the week, nothing is left of the session either, and it comes back when both have.
+- Spending is ahead of an even pace when it is more than five per cent over the share of the time that has gone by.
+- One limit stands for the pool on the bar. Limits of single models never do, nor extra spending next to a plan with rolling limits.
+
+One thing differs: a limit whose time is over counts as unused, as nobody may have asked the provider since. Numbers, bars and rings say what is
+left, unless the settings ask for what is used.
 
 The agents of T3 Code come from its database, `userdata/statev2.sqlite`. It is opened read-only and only for the length of one query (3 ms on a
 database of 1.2 GB), because T3 Code replaces the file when it tidies up, and only after its write-ahead log has changed. The query asks for

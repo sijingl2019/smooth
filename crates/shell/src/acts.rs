@@ -1,7 +1,7 @@
 //! Doing what was asked for.
 use crate::app::{App, Tick};
 use crate::jobs;
-use crate::overlay::{grows_from, panel_owner, Slot};
+use crate::overlay::{grows_from, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
@@ -56,7 +56,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (crate::overlay::floats(&self.st, &w) || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -599,8 +599,8 @@ impl App {
                     clear(self);
                     self.set_field(None);
                     self.set(|c| {
-                        if !c.ai.sources.contains(&from) {
-                            c.ai.sources.push(from)
+                        if c.ai.sources.iter().all(|s| s.url != from) {
+                            c.ai.sources.push(smooth_core::config::Source::new(&from))
                         }
                     });
                 } else if !from.is_empty() {

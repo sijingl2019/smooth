@@ -7,7 +7,7 @@ use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
 use smooth_core::removal::Remove;
 use smooth_core::stash::{is_shot, Picture, StashKind};
-use smooth_core::usage::{self, Plan};
+use smooth_core::usage::{self, Account};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
@@ -56,7 +56,7 @@ pub enum Msg {
     Towns(Vec<Town>),
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
-    Limits(Vec<Plan>, Found),
+    Limits(Vec<Account>, Found),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),
@@ -425,7 +425,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         let mut found = Found { codex_since, claude, ..Default::default() };
         for h in Host::ALL {
             let Some(files) = host_files(h) else { continue };
-            let mut plans: Vec<Plan> = files.iter().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
+            let mut plans: Vec<Account> = files.iter().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
             // It reads all accounts together, so one that stayed behind was removed there.
             let newest = plans.iter().map(|p| p.seen).max().unwrap_or(0);
             plans.retain(|p| p.seen > newest - 86400);
@@ -435,6 +435,11 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             }
         }
         for s in &cfg.sources {
+            if !s.enabled {
+                found.own.push(0);
+                continue;
+            }
+            let s = s.url.as_str();
             let own = match s.starts_with("https://") {
                 true => usage::own(&fetched(s), s, os::util::now()),
                 false => std::fs::read_to_string(s).map(|t| usage::own(&t, s, age(s.as_ref()).unwrap_or(0))).unwrap_or_default(),
@@ -443,13 +448,6 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             all.extend(own);
         }
         all = usage::merge(all);
-        // Claude and Codex first, accounts of one service together.
-        let maker: Vec<String> = all.iter().map(|p| p.maker.clone()).collect();
-        all.sort_by_key(|p| match p.id.as_str() {
-            "claude" => 0,
-            "codex" => 1,
-            _ => 2 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
-        });
         // A slow custom source may have kept this worker alive across an account switch.
         if home.as_ref().and_then(|p| age(&p.join("auth.json"))) == codex_since {
             link.send(Msg::Limits(all, found));
@@ -477,7 +475,7 @@ fn claude_app_file() -> Option<Dated> {
     let files = editions.chain(dir("APPDATA").map(|d| d.join("Claude"))).map(|d| d.join(NAME));
     files.filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f))).max_by_key(|f| f.0)
 }
-fn claude_app(f: Dated) -> Option<Plan> {
+fn claude_app(f: Dated) -> Option<Account> {
     // It is written a few times an hour and looked at more often.
     static KEPT: Mutex<Option<(Dated, String)>> = Mutex::new(None);
     let mut kept = KEPT.lock().unwrap();
@@ -490,7 +488,7 @@ fn claude_app(f: Dated) -> Option<Plan> {
 fn codex_home() -> Option<PathBuf> {
     std::env::var_os("CODEX_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".codex")))
 }
-fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
+fn codex(root: PathBuf, since: Option<i64>) -> Option<Account> {
     use std::io::{Read, Seek, SeekFrom};
     // Year, month, day: the newest folders are the last ones by name.
     let newest = |p: &PathBuf| {

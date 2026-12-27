@@ -16,7 +16,8 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 ## What it does
 
 **The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub
-activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons grow under the pointer, windows show live
+activity, screen time, wallpaper. The apps have the bar to themselves; everything else is in the top corners of the screen, and
+*Settings → Bar → Islands* chooses left, right or next to the apps for each. Drag islands and apps to reorder them. Icons grow under the pointer, windows show live
 previews that can be dragged to where the window should go, a program that wants you turns amber. It appears on every
 screen, at the bottom or at the top, and always in the middle, whatever is on it. It can hide by itself, always or only
 while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
@@ -51,9 +52,9 @@ its file is, or uninstalls it.
 
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete to close.
 
-**AI plan limits** of all your accounts are one small mark on the bar, a ring for each that empties as the plan is used,
-quiet until little is left. A click shows how much of every limit is left, when it starts over, and whether it will last at
-this pace. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
+**AI plan limits** of all your accounts are one small mark, a ring for each provider that empties as the plan is used,
+quiet until little is left. A click shows how much of every limit is left, when it starts over, and whether you are ahead of an
+even pace. Several accounts of one provider add up, by the size of their plans, as they do in T4 Code. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
 and T4 Code (every account you use in them), the Claude app, Claude Code, Codex, or [any file or address of your own](#limits-from-anywhere).
 
 **Agents.** If you let several of them work in T3 Code or T4 Code, the pill can tell you when one is done, has a question or needs your
@@ -176,13 +177,21 @@ can put a limit on the bar:
 
 ```json
 {
-  "name": "Budget",
-  "windows": [{ "label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200 }]
+  "version": 1,
+  "accounts": [
+    {
+      "id": "primary",
+      "label": "Budget",
+      "windows": [{ "id": "tokens", "kind": "monthly", "label": "Tokens", "usedPercent": 20, "resetsAt": "2027-02-01T00:00:00Z" }]
+    }
+  ]
 }
 ```
 
-`used` is a percentage unless there is an `of`. `resets_at` is a date or Unix seconds, `minutes` is how long the limit runs; both
-may be left out. For several accounts, give a list of these, or `{"accounts": [...]}`. The file is read again every few minutes.
+This is what an HTTP quota source of T4 Code answers, so one address can serve both, as long as it needs no key. `kind` is `session`, `weekly`,
+`monthly` or `other`; `resetsAt` may be left out, and `windowDurationMins` says how long the limit runs, for the mark of an even pace. The shorter
+form of earlier versions still works: `{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01",
+"minutes": 43200}]}`. The source is read again every few minutes.
 
 ## Known limits
 
@@ -211,6 +220,7 @@ The film and the banner above are code too: see [`film`](film).
 ## Licence
 
 The program is free software under the [GNU GPL, version 3](LICENSE). `motion`, `shapes` and `compose` can be used in anything, under
-MIT or Apache 2.0. Weather data by [Open-Meteo](https://open-meteo.com), CC BY 4.0.
+MIT or Apache 2.0. Weather data by [Open-Meteo](https://open-meteo.com), CC BY 4.0. How AI limits add up is taken from T3 Code and T4 Code,
+[MIT](docs/licenses/t3code.txt).
 
 Smooth is an independent project, not affiliated with or endorsed by Microsoft. Windows is a trademark of Microsoft.

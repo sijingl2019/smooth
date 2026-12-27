@@ -9,6 +9,14 @@ those who use Smooth: what they will notice, in plain words.
 
 - T4 Code works like T3 Code: its agents can speak up in the pill, a click opens the thread there, and the AI limits of its accounts are
   on the bar. Both can be used side by side.
+- The bar at the edge holds only your apps. The pill is in the top left corner and everything else in the top right. Settings → Bar → Islands
+  puts each of them left, right, or back with the apps.
+
+### Better
+
+- AI limits are counted as in T4 Code: several accounts of one provider add up by the size of their plans, a spent week also means a spent
+  session, and the panel says when you are ahead of an even pace.
+- A file or address with limits of your own can be switched off without removing it, and may use the format of T4 Code.
 
 ## 0.6.0
 

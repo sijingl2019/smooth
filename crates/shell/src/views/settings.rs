@@ -1,5 +1,5 @@
 //! Settings. Each page is a list of rows; every change applies at once.
-use super::bar::{limit, utc};
+use super::bar::limit;
 use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
@@ -263,9 +263,17 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
-            for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
+            l.note(tr("Left and right are the corners at the top of the screen."));
+            for i in Island::ALL.iter().copied().filter(|i| *i != Island::Apps) {
                 let on = cfg.bar.order.contains(&i);
-                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
+                if i == Island::Tray && !on {
+                    // It comes with the first icon that is chosen.
+                    continue;
+                }
+                let now = on.then(|| cfg.bar.place(i));
+                let all = [(tr("Off"), None), (tr("Left"), Some(Place::TopLeft)), (tr("Right"), Some(Place::TopRight)), (tr("With the apps"), Some(Place::Bar))];
+                let can = all.into_iter().filter(|(_, p)| p.is_some() || !i.fixed() && i != Island::Tray);
+                l.choose(island_name(i), "", &can.map(|(t, p)| (t.to_string(), now == p, Act::Set(Rc::new(move |c: &mut Config| c.bar.put(i, p))))).collect::<Vec<_>>());
             }
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
@@ -394,22 +402,32 @@ fn rows(l: &mut List, p: Page) {
             l.choose("Claude", sub, &ways.into_iter().map(|(n, c)| (n.to_string(), now == c, Act::Claude(c))).collect::<Vec<_>>());
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
             for (i, s) in cfg.ai.sources.iter().enumerate() {
-                let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
-                let sub = match st.found.own.get(i) {
+                let name = s.label.clone().unwrap_or_else(|| if s.url.starts_with("https://") { short_url(&s.url) } else { smooth_platform::util::file_stem(&s.url) });
+                let sub = match st.found.own.get(i).filter(|_| s.enabled) {
                     Some(0) => tr("No limits in there").to_string(),
                     Some(n) => plural(*n as u64, "account with limits", "accounts with limits"),
                     None => String::new(),
                 };
-                let gone = s.clone();
-                l.button(&name, &sub, tr("Remove"), Act::Set(Rc::new(move |c| c.ai.sources.retain(|x| *x != gone))));
+                let turn = |on: bool| {
+                    let url = s.url.clone();
+                    Act::Set(Rc::new(move |c: &mut Config| c.ai.sources.iter_mut().filter(|x| x.url == url).for_each(|x| x.enabled = on)))
+                };
+                let gone = s.url.clone();
+                let away = Act::Set(Rc::new(move |c: &mut Config| c.ai.sources.retain(|x| x.url != gone)));
+                l.choose(&name, &sub, &[(tr("Off").into(), !s.enabled, turn(false)), (tr("On").into(), s.enabled, turn(true)), (tr("Remove").into(), false, away)]);
             }
             l.field(tr("Something else"), tr("A JSON file or an https:// address"), Field::Limits, "C:\\…\\limits.json");
             l.button(tr("Example of such a file"), tr("Any program or script can write one"), tr("Copy"), Act::Copy(EXAMPLE.into()));
             if !st.accounts.is_empty() {
                 l.section(tr("Accounts"));
-                for (p, seat) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)) {
-                    let used = p.main(cfg.ai.number, utc(st)).map_or(String::new(), |w| limit(&cfg.ai, w.used));
-                    let sub = if p.maker == p.name { used } else { format!("{}, {used}", p.maker) };
+                let pools = st.pools();
+                for (p, seat) in pools.iter().zip(seats(&cfg.ai, &pools)) {
+                    let used = p.main(cfg.ai.number).map_or(String::new(), |w| limit(&cfg.ai, w.used));
+                    let sub = match (p.accounts.len(), p.maker()) {
+                        (2.., _) => format!("{}, {used}", plural(p.accounts.len() as u64, "account with limits", "accounts with limits")),
+                        (_, maker) if maker != p.name => format!("{maker}, {used}"),
+                        _ => used,
+                    };
                     let to = |s: Seat| -> Change {
                         let id = p.id.clone();
                         Rc::new(move |c: &mut Config| {
@@ -425,7 +443,7 @@ fn rows(l: &mut List, p: Page) {
                 tr("A click always shows everything"),
                 picks!(cfg.ai.detail, ai.detail; tr("Only rings") => Detail::Rings, tr("Numbers") => Detail::Numbers, tr("Names too") => Detail::Names),
             );
-            l.pick(tr("Numbers and rings show"), "", picks!(cfg.ai.count, ai.count; tr("What is left") => Count::Left, tr("What is used") => Count::Used));
+            l.pick(tr("Numbers and rings show"), "", picks!(cfg.ai.show_used, ai.show_used; tr("What is left") => false, tr("What is used") => true));
             l.pick(tr("Which limit"), "", picks!(cfg.ai.number, ai.number; tr("The most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week));
             let on = cfg.bar.order.contains(&Island::Ai);
             l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Ai) } else { c.bar.order.push(Island::Ai) })));
@@ -491,7 +509,8 @@ fn rows(l: &mut List, p: Page) {
 }
 
 /// Limits from anywhere, in the format of `usage::own`.
-const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
+const EXAMPLE: &str =
+    r#"{"version": 1, "accounts": [{"id": "primary", "label": "Budget", "windows": [{"id": "tokens", "kind": "monthly", "label": "Tokens", "usedPercent": 20, "resetsAt": "2027-02-01T00:00:00Z"}]}]}"#;
 
 fn accent(l: &mut List) {
     let st = l.ui.st;

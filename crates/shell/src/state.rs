@@ -11,7 +11,7 @@ use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
-use smooth_core::usage::Plan;
+use smooth_core::usage::{Account, Pool};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use std::cell::RefCell;
@@ -405,7 +405,7 @@ pub struct State {
     pub todos: Vec<Todo>,
     pub stash: Stash,
     pub screen: ScreenTime,
-    pub accounts: Vec<Plan>,
+    pub accounts: Vec<Account>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
@@ -634,6 +634,10 @@ impl State {
         } else {
             waiting
         }
+    }
+    /// The AI limits as of now, by provider.
+    pub fn pools(&self) -> Vec<Pool> {
+        smooth_core::usage::pools(&self.accounts, os::util::now())
     }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {

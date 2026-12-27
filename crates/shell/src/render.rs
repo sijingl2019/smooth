@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Host, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Config, Island, Place};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -17,7 +17,7 @@ use smooth_core::removal::{Entry, Remove};
 use smooth_core::stash::{Picture, Sort, StashKind};
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::tasks::Task;
-use smooth_core::usage::{Plan, Window};
+use smooth_core::usage::{Account, Kind, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
@@ -453,7 +453,8 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     let (w, h) = match list.first() {
-        None => (1920.0, 130.0),
+        // The bar, and above it the corners at the top of the screen.
+        None => (1920.0, if st.cfg.bar.order.iter().any(|i| st.cfg.bar.place(*i) != Place::Bar) { 260.0 } else { 130.0 }),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 80.0, s.1 + 80.0)
@@ -469,7 +470,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
             None => {
                 let all = layout::islands(st, sh, &mut ctx, None);
                 for (i, r) in all {
-                    let r = r.offset(0.0, h - ctx.h);
+                    let r = if r.y < ctx.h / 2.0 { r } else { r.offset(0.0, h - ctx.h) };
                     let what = What::Island(i);
                     glass(p, st, r, views::radius(&what, r.h));
                     view(p, st, ctx, &what, r);
@@ -659,11 +660,14 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         hours: (0..24).map(|i| (((16 + i) % 24) as u8, 17.0 - i as f32 * 0.4, if i % 5 == 3 { Sky::Rain } else { Sky::Partly }, i as f32 * 7.0 % 60.0)).collect(),
         days: (0..7).map(|i| (day.add(i), 6.0 + i as f32, 15.0 + (i % 3) as f32 * 2.0, [Sky::Partly, Sky::Rain, Sky::Clear][i as usize % 3])).collect(),
     });
-    let win = |label: &str, used, left, length| Window { label: label.into(), used, resets_at: utc + left, length };
-    let plan = |id: &str, name: &str, maker: &str, windows, ago| Plan { id: id.into(), name: name.into(), maker: maker.into(), windows, seen: utc - ago, spare: 0 };
+    let session = |id: &str, used, left| Window { id: id.into(), kind: Kind::Session, used, resets_at: utc + left, length: 18000, ..Default::default() };
+    let week = |id: &str, used, left| Window { id: id.into(), kind: Kind::Weekly, used, resets_at: utc + left, length: 7 * 86400, ..Default::default() };
+    let account =
+        |key: &str, driver: &str, plan: &str, windows, ago| Account { key: key.into(), id: key.into(), driver: driver.into(), plan: Some(plan.into()), windows, seen: utc - ago, ..Default::default() };
     st.accounts = vec![
-        plan("claude", "Claude", "Claude", vec![win("", 58.0, 7200, 18000), win("", 34.0, 4 * 86400, 7 * 86400)], 0),
-        plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
+        account("claude", "claudeAgent", "Claude Pro Subscription", vec![session("five_hour", 58.0, 7200), week("seven_day", 34.0, 4 * 86400)], 0),
+        account("codex", "codex", "ChatGPT Plus Subscription", vec![session("primary", 81.0, 9000), week("secondary", 61.0, 2 * 86400)], 4000),
+        account("codex 2", "codex", "ChatGPT Pro 100 Subscription", vec![session("primary", 70.0, 12000), week("secondary", 20.0, 5 * 86400)], 4000),
     ];
     st.found = crate::jobs::Found { hosts: [(Host::T3, 2)].into(), claude: true, ..Default::default() };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
